@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>边打边画 · 实时施工图 v1</title>
+<style>
+  body { background:#121620; color:#e6ebf5; font-family:"Noto Sans CJK SC",sans-serif; margin:0; padding:24px; }
+  h1 { color:#ffd166; font-size:22px; margin:0 0 6px; }
+  .sub { color:#b4c3dc; margin-bottom:14px; }
+  #panel { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:18px; }
+  .card { background:#1e2636; border:2px solid #3a4763; border-radius:14px; padding:12px 18px; max-width:640px; }
+  .card b { color:#ffd166; }
+  .card.warn { border-color:#ff7878; }
+  .card.warn b { color:#ff7878; }
+  .card ul { margin:6px 0 0; padding-left:20px; }
+  #viewport { position:relative; height:calc(100vh - 300px); min-height:420px; overflow:hidden;
+            border:2px solid #3a4763; border-radius:14px; background:#0d1119; cursor:grab; }
+  #viewport:active { cursor:grabbing; }
+  #stage { position:absolute; left:0; top:0; transform-origin:0 0; }
+  svg { position:absolute; left:0; top:0; }
+  .node { position:absolute; width:230px; min-height:52px; border:3px solid; border-radius:26px;
+          background:#1e2636; padding:12px 18px; box-sizing:border-box; overflow:hidden;
+          text-align:center; cursor:pointer; }
+  .node .e { display:none; text-align:left; margin-top:8px; }
+  .node.open .e { display:block; }
+  .node .t { font-size:16px; font-weight:bold; }
+  .node .e { font-size:13px; white-space:pre-line; line-height:1.4; }
+  .node.current { outline:4px solid #ffffff; outline-offset:3px; }
+  .badge { display:inline-block; background:#fff; color:#121620; border-radius:8px;
+           padding:1px 8px; font-size:13px; margin-left:8px; vertical-align:middle; }
+  .confirmed { border-color:#66d9ff; } .confirmed .t { color:#66d9ff; }
+  .main { border-color:#8cffa9; } .main .t { color:#8cffa9; }
+  .side { border-color:#ffd166; } .side .t { color:#ffd166; }
+  .pending { border-color:#c8a0ff; } .pending .t { color:#c8a0ff; }
+  .dead { border-color:#ff7878; } .dead .t { color:#ff7878; }
+</style>
+</head>
+<body>
+<h1>边打边画 · 实时施工图</h1>
+<div class="sub">人定方向 + 卡速度，Agent 只报事件，图自己长。白框 = 现在在这里，紫框 = 等你判的分叉。按住拖动平移，滚轮放大缩小，点节点看证据。</div>
+<div id="panel"></div>
+<div style="margin-bottom:12px"><button id="zoomFit" style="font-size:16px;padding:6px 16px;border-radius:8px;border:2px solid #ffd166;background:#1e2636;color:#ffd166;cursor:pointer">一键看全图</button> <button id="zoomReset" style="font-size:16px;padding:6px 16px;border-radius:8px;border:2px solid #3a4763;background:#1e2636;color:#e6ebf5;cursor:pointer">回到现在这里</button></div>
+<div id="viewport"><div id="stage"></div></div>
+<script>
+const STATE_CN = {confirmed:"走通了", main:"主干道", side:"旁枝先放着", pending:"等你判", dead:"死路打叉 ✕"};
+const COLORS = {confirmed:"#66d9ff", main:"#8cffa9", side:"#ffd166", pending:"#c8a0ff", dead:"#ff7878"};
+let nodes = {}, order = [], lastSeenId = null; const openSet = new Set();
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function checkLedger(evs) {
+  const warns = [], ids = evs.map(e => e.id), idset = new Set(ids);
+  const dup = ids.filter((id, i) => ids.indexOf(id) !== i);
+  if (dup.length) warns.push("编号重复：" + [...new Set(dup)].join("、"));
+  evs.forEach(e => {
+    if (e.parent && !idset.has(e.parent))
+      warns.push(e.id + " 的上一步 " + e.parent + " 不在账本里，图断了一截");
+  });
+  const nums = ids.map(id => /^e(\d+)$/.exec(id)).filter(Boolean).map(m => +m[1]);
+  if (nums.length) {
+    const gaps = [];
+    for (let n = Math.min(...nums); n <= Math.max(...nums); n++)
+      if (!nums.includes(n)) gaps.push("e" + n);
+    if (gaps.length) warns.push("编号跳号，缺：" + gaps.join("、") + "（口头报了没写进账本？）");
+  }
+  // 只报警、不显示命中的内容：秘密不许进事件文件
+  const secretLike = /\$S\$|\$2[aby]\$|BEGIN [A-Z ]*PRIVATE KEY/;
+  evs.forEach(e => {
+    if (secretLike.test(JSON.stringify(e)))
+      warns.push(e.id + " 里疑似混进了哈希/私钥样的东西，立刻清掉（内容不在此显示）");
+  });
+  return warns;
+}
+
+function layout() {
+  const depth = {};
+  const dep = id => {
+    if (id in depth) return depth[id];
+    const p = nodes[id].parent;
+    depth[id] = (!p || !nodes[p]) ? 0 : dep(p) + 1;
+    return depth[id];
+  };
+  order.forEach(dep);
+  const children = {}; order.forEach(id => children[id] = []);
+  const roots = [];
+  order.forEach(id => {
+    const p = nodes[id].parent;
+    if (p && children[p]) children[p].push(id); else roots.push(id);
+  });
+  const pos = {}; let leaf = 0;
+  const place = id => {
+    const kids = children[id];
+    let y;
+    if (!kids.length) { y = leaf++ * 96; }
+    else { const ys = kids.map(place); y = (Math.min(...ys) + Math.max(...ys)) / 2; }
+    pos[id] = {x: depth[id] * 300, y};
+    return y;
+  };
+  roots.forEach(place);
+  return pos;
+}
+
+function render(evs) {
+  const pos = layout();
+  const stage = document.getElementById('stage');
+  const currentId = order[order.length - 1];
+  const maxX = Math.max(...order.map(id => pos[id].x)) + 270;
+  const maxY = Math.max(...order.map(id => pos[id].y)) + 90;
+  stage.style.width = maxX + 'px'; stage.style.height = maxY + 'px';
+  let svg = `<svg width="${maxX}" height="${maxY}">`;
+  order.forEach(id => {
+    const p = nodes[id].parent;
+    if (p && pos[p]) {
+      const x1 = pos[p].x + 230, y1 = pos[p].y + 26;
+      const x2 = pos[id].x, y2 = pos[id].y + 26;
+      const mx = (x1 + x2) / 2;
+      svg += `<path d="M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" fill="none" stroke="${COLORS[nodes[id].state] || '#9ab'}" stroke-width="3"/>`;
+    }
+  });
+  svg += '</svg>';
+  stage.innerHTML = svg;
+  order.forEach(id => {
+    const ev = nodes[id];
+    const div = document.createElement('div');
+    div.className = 'node ' + ev.state + (id === currentId ? ' current' : '') + (openSet.has(id) ? ' open' : '');
+    div.onclick = e => { e.stopPropagation(); if (drag && drag.moved) return; openSet.has(id) ? openSet.delete(id) : openSet.add(id); div.classList.toggle('open'); };
+    div.id = 'node-' + id;
+    div.style.left = pos[id].x + 'px'; div.style.top = pos[id].y + 'px';
+    div.innerHTML = `<div class="t">${esc(ev.title)} · ${STATE_CN[ev.state] || esc(ev.state)}` +
+      (id === currentId ? '<span class="badge">◀ 现在在这里</span>' : '') +
+      `</div><div class="e">${esc(ev.evidence || '')}</div>`;
+    stage.appendChild(div);
+  });
+
+  const pending = evs.filter(e => e.state === 'pending');
+  const warns = checkLedger(evs);
+  const cur = nodes[currentId];
+  document.getElementById('panel').innerHTML =
+    `<div class="card"><b>现在在这里</b>：${esc(cur ? cur.title : '（还没开工）')}` +
+    (cur ? `（${esc(cur.id)}，共 ${order.length} 步）` : '') + `</div>` +
+    `<div class="card"><b>等你判的分叉</b>：` +
+    (pending.length
+      ? '<ul>' + pending.map(e => `<li>${esc(e.title)}（${esc(e.id)}）</li>`).join('') + '</ul>'
+      : '暂无') + `</div>` +
+    (warns.length
+      ? `<div class="card warn"><b>账本警告</b><ul>` +
+        warns.map(w => `<li>${esc(w)}</li>`).join('') + `</ul></div>`
+      : `<div class="card"><b>账本</b>：编号连续、上一步都接得上</div>`);
+
+  if (!fitted && order.length) { fitted = true; fitAll(); }
+  else if (currentId && currentId !== lastSeenId && !drag) { goCurrent(); }
+  lastSeenId = currentId;
+}
+
+async function poll() {
+  try {
+    const r = await fetch('events.jsonl?t=' + Date.now());
+    const text = await r.text();
+    const evs = text.split('\n').filter(l => l.trim()).map(l => JSON.parse(l));
+    nodes = {}; order = [];
+    evs.forEach(ev => { if (!nodes[ev.id]) order.push(ev.id); nodes[ev.id] = ev; });
+    if (order.length) render(evs);
+  } catch (e) { /* 等事件文件 */ }
+}
+let view = {x: 20, y: 20, k: 1};
+function applyView() {
+  const stage = document.getElementById('stage');
+  stage.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.k + ')';
+}
+function fitAll() {
+  const stage = document.getElementById('stage');
+  const vp = document.getElementById('viewport');
+  const w = parseFloat(stage.style.width), h = parseFloat(stage.style.height);
+  view.k = Math.min((vp.clientWidth - 40) / w, (vp.clientHeight - 40) / h, 1);
+  view.x = 20; view.y = 20; applyView();
+}
+function goCurrent() {
+  const el = document.querySelector('.node.current');
+  const vp = document.getElementById('viewport');
+  if (!el) return;
+  view.k = 1;
+  view.x = vp.clientWidth / 2 - (el.offsetLeft + 115);
+  view.y = vp.clientHeight / 2 - (el.offsetTop + 26);
+  applyView();
+}
+document.getElementById('zoomFit').onclick = fitAll;
+document.getElementById('zoomReset').onclick = goCurrent;
+const vpEl = document.getElementById('viewport');
+vpEl.addEventListener('wheel', e => {
+  e.preventDefault();
+  const rect = vpEl.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+  const k2 = Math.min(2.5, Math.max(0.08, view.k * factor));
+  view.x = mx - (mx - view.x) * (k2 / view.k);
+  view.y = my - (my - view.y) * (k2 / view.k);
+  view.k = k2; applyView();
+}, {passive: false});
+let drag = null;
+vpEl.addEventListener('mousedown', e => { drag = {sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, moved: false}; });
+window.addEventListener('mousemove', e => {
+  if (!drag) return;
+  if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 5) drag.moved = true;
+  view.x = drag.vx + (e.clientX - drag.sx);
+  view.y = drag.vy + (e.clientY - drag.sy);
+  applyView();
+});
+window.addEventListener('mouseup', () => { drag = null; });
+let fitted = false;
+poll(); setInterval(poll, 2000);
+</script>
+</body>
+</html>

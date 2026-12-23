@@ -1,0 +1,6 @@
+{"id":"e1","title":"服务打不开","state":"confirmed","evidence":"用户报告页面超时，先确认故障范围","parent":null}
+{"id":"e2","title":"检查进程","state":"main","evidence":"进程还在，排除服务完全退出","parent":"e1"}
+{"id":"e3","title":"检查端口","state":"confirmed","evidence":"端口有监听，但响应很慢","parent":"e2"}
+{"id":"e4","title":"查日志","state":"pending","evidence":"可能看到超时原因，需要人确认是否读取日志","parent":"e3"}
+{"id":"e5","title":"查资源","state":"pending","evidence":"CPU、内存或磁盘打满也会造成超时","parent":"e3"}
+{"id":"e6","title":"直接重启","state":"dead","evidence":"会丢现场，先不走这条路","parent":"e3"}

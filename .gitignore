@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+events.jsonl
+*-events.jsonl
+!examples/demo-events.jsonl
+.DS_Store
