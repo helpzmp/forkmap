@@ -1,0 +1,46 @@
+# ForkMap + Hindsight one-click bundle / 一键套装
+# Usage: cp .env.example .env  (fill your LLM key)  &&  docker compose up -d
+# ForkMap map:  http://127.0.0.1:8765/
+# Hindsight UI: http://127.0.0.1:19999/   API: http://127.0.0.1:18888/
+# All ports bind to 127.0.0.1 only. / 所有端口只绑本机，不对外开门。
+services:
+  hindsight:
+    image: ghcr.io/vectorize-io/hindsight:latest
+    container_name: forkmap-hindsight
+    restart: unless-stopped
+    shm_size: 1g
+    stop_grace_period: 75s
+    ports:
+      - "127.0.0.1:18888:8888"
+      - "127.0.0.1:19999:9999"
+    env_file:
+      - .env
+    environment:
+      HINDSIGHT_API_LLM_PROVIDER: ${HINDSIGHT_API_LLM_PROVIDER:-deepseek}
+      HINDSIGHT_API_EMBEDDINGS_PROVIDER: local
+      # Multilingual model (supports Chinese), 384-dim. Download it into
+      # ./models/embed first (see README), or point this at a HF model id.
+      HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL: /models/embed
+      HINDSIGHT_API_RERANKER_PROVIDER: rrf
+      HINDSIGHT_API_WORKER_ID: forkmap-bundle
+    volumes:
+      - hindsight-data:/home/hindsight/.pg0
+      - ./models/embed:/models/embed:ro
+
+  forkmap:
+    image: python:3.12-slim
+    container_name: forkmap-map
+    restart: unless-stopped
+    working_dir: /app
+    command: ["python3", "serve.py", "/data/events.jsonl", "8765"]
+    environment:
+      # Inside the container only; host port below stays on 127.0.0.1.
+      FORKMAP_HOST: "0.0.0.0"
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - ./:/app:ro
+      - ./data:/data
+
+volumes:
+  hindsight-data:

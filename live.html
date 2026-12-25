@@ -141,7 +141,7 @@ function render(evs) {
     (cur ? `（${esc(cur.id)}，共 ${order.length} 步）` : '') + `</div>` +
     `<div class="card"><b>等你判的分叉</b>：` +
     (pending.length
-      ? '<ul>' + pending.map(e => `<li>${esc(e.title)}（${esc(e.id)}）</li>`).join('') + '</ul>'
+      ? '<ul>' + pending.map(e => `<li>${esc(e.title)}（${esc(e.id)}） <button onclick="verdict('${e.id}','go')">走这条 Go</button> <button onclick="verdict('${e.id}','dead')">打叉 Dead</button> <button onclick="verdict('${e.id}','side')">先放着 Side</button></li>`).join('') + '</ul>'
       : '暂无') + `</div>` +
     (warns.length
       ? `<div class="card warn"><b>账本警告</b><ul>` +
@@ -153,6 +153,10 @@ function render(evs) {
   lastSeenId = currentId;
 }
 
+async function verdict(id, choice) {
+  await fetch('/verdict', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id, choice})});
+  poll();
+}
 async function poll() {
   try {
     const r = await fetch('events.jsonl?t=' + Date.now());

@@ -38,6 +38,36 @@ python3 forkmap.py --events events.jsonl
 
 Drag to pan, scroll to zoom, click a node to read its evidence.
 
+
+## One-click bundle: ForkMap + Hindsight memory / 一键套装
+
+![ForkMap demo](assets/forkmap-demo.gif)
+
+The map shows direction; [Hindsight](https://github.com/vectorize-io/hindsight)
+remembers the ledger. Together: **the agent checks shared memory before work,
+reports every step to the map, and the human judges forks on the map** —
+clicking Go / Dead / Side writes the verdict back to `verdicts.jsonl` for the
+agent to read before it continues. No re-briefing every session.
+
+施工图管方向，海茵德塞特（Hindsight）记账本。**工蚁开工先查共享记忆库，
+每步往图上记事件，人在图上点「走这条 / 打叉 / 先放着」判方向**，
+判卷写回 `verdicts.jsonl`，工蚁续跑前先读。不用每次重新交代背景。
+
+```bash
+cp .env.example .env        # fill your LLM key / 填你的钥匙
+# Put a multilingual embedding model in ./models/embed (384-dim, supports
+# Chinese), e.g. paraphrase-multilingual-MiniLM-L12-v2 from HuggingFace or
+# ModelScope. Or edit docker-compose.yml to use a HF model id instead.
+# 把支持中文的向量模型放进 ./models/embed，或改 compose 用 HF 模型名。
+docker compose up -d
+```
+
+- ForkMap map / 施工图：http://127.0.0.1:8765/
+- Hindsight UI / 记忆库界面：http://127.0.0.1:19999/ （API 18888）
+- All ports bind to `127.0.0.1` only. / 所有端口只绑本机。
+- Agent loop / 工蚁循环：recall from Hindsight → work → append event to
+  `data/events.jsonl` → on `pending`, stop and read `data/verdicts.jsonl`.
+
 ## Use it with your agent
 
 ### Cline adapter
@@ -82,7 +112,6 @@ States: `confirmed`, `main`, `side`, `pending`, `dead`.
 ## Current limits
 
 - A Cline rules adapter is included; native hooks for other agents are not included yet.
-- Clicking a pending fork does not send the decision back yet.
 - Very large maps may need branch folding.
 
 ## 中文说明
