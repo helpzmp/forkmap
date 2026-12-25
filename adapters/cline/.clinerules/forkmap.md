@@ -55,3 +55,13 @@ hit the forbidden zone, evidence contradicts the plan, or the human says stop.
 - A dead end still gets an event, with the reason it died.
 - If the adapter rejects an event, fix the report; do not bypass it by
   editing the JSONL directly.
+
+## Verdicts and shared memory
+
+- Before starting, and after every pending fork, read `verdicts.jsonl` next
+  to the event file. It records the human's choices from the map UI:
+  `go` = walk this branch, `dead` = crossed out, `side` = parked.
+  Follow the latest verdict for each fork; never walk a `dead` branch.
+- If a Hindsight memory bank is available (default API
+  `http://127.0.0.1:18888`), recall relevant facts before starting and
+  retain one plain-language fact when the task ends. Never retain secrets.
